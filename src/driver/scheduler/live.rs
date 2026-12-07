@@ -495,7 +495,7 @@ impl Live {
     fn add_task(&mut self, task: ParkedMixer, id: TaskId, activation_time: Instant) {
         let idx = self.ids.len();
 
-        let elapsed = task.park_time - activation_time;
+        let elapsed = activation_time.saturating_duration_since(task.park_time);
 
         let samples_f64 = elapsed.as_secs_f64() * (SAMPLE_RATE_RAW as f64);
         let mod_samples = (samples_f64 as u64) as u32;
@@ -712,6 +712,25 @@ mod test {
         assert_eq!(rtp.get_sequence(), sentinel_val.into());
         assert_eq!(rtp.get_timestamp(), (sentinel_val as u32).into());
         assert_eq!(rtp.get_ssrc(), sentinel_val as u32);
+    }
+
+    #[tokio::test]
+    async fn unparking_advances_rtp_timestamp_by_time_parked() {
+        let (mut sched, _listeners) = MockScheduler::from_mixers(
+            None,
+            vec![Mixer::test_with_float(1, Handle::current(), false)],
+        );
+
+        let (id, parked) = sched.core.remove_task(0).unwrap();
+        let parked_timestamp = parked.rtp_timestamp;
+        let activation_time = parked.park_time + Duration::from_secs(1);
+        sched.core.add_task(parked, id, activation_time);
+
+        let rtp = RtpPacket::new(&sched.core.packets[0]).unwrap();
+        assert_eq!(
+            rtp.get_timestamp(),
+            parked_timestamp.wrapping_add(SAMPLE_RATE_RAW as u32).into()
+        );
     }
 
     #[tokio::test]
